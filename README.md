@@ -175,6 +175,33 @@ sheet presented within a second. It's public, so an app can prepare its own shee
 or present a full-screen cover unanimated with `.unanimatedCover`: a cover raised in a
 transaction that disables animations is still presented `animated: true`.
 
+## A hardware keyboard
+
+With a keyboard attached (an iPad's, or an iPhone's), the pad takes the keys the moment it
+appears, with no tap first (NutriKit #4390, `HardwareKeyboard.swift`). Each key does what the
+pad's own key does, and shows that key pressed (no haptic: nothing was touched):
+
+| Key | Numpad | Calculator |
+| --- | --- | --- |
+| 0 to 9 (and the keypad's) | the digit | the digit |
+| `.` or `,` | . | . |
+| `/` | the fraction key, when it stands | ÷ |
+| `+` `-` `*` (or `x`) | opens the calculator with that operator (the ⁺∕₋ key, then the operator) | + − × |
+| `=` | | = |
+| Backspace | ⌫ | ⌫ |
+| Escape, forward Delete, keypad Clear | C | C |
+| Return, keypad Enter | ✓ (the action key) | ✓ (evaluates, then the action) |
+| Tab, Shift-Tab | the next or previous part (`GlassCompoundPad`) | |
+
+In the unit picker, Return or Escape closes it. Presses with Command, Control or Option pass on.
+
+The presses are read by a plain `UIView` that becomes first responder (`KeyCatcher`), never a
+text field, so no on-screen keyboard or QuickType is ever raised. It takes first responder from
+a text field only while a hardware keyboard is connected (`GCKeyboard.coalesced`); it takes the
+keys back when the pad redraws with nothing holding them and nothing presented over it.
+`.environment(\.glassNumPadTakesKeyboard, false)` keeps a pad off the keyboard
+(`GlassNumPadWarmer` does).
+
 ## Where it's developed
 
 The one working copy is `~/Developer/Packages/GlassNumPad` on each Mac (pxlbook and pxlhome),

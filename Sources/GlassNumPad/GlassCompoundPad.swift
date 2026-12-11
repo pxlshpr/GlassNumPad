@@ -180,6 +180,13 @@ public struct GlassCompoundPad<ActionContent: View, Header: View>: View {
         // One pad for every part: naming the part lets it roll the number over
         // to the new part's value (and start fresh) instead of rebuilding.
         .environment(\.glassNumPadFieldID, PartField(index: selected, generation: presetGeneration))
+        // NutriKit #4390 — Tab and Shift-Tab on a hardware keyboard move between the parts,
+        // as a tap on a chip does.
+        .environment(\.glassNumPadStepField, { step in
+            let count = units.units.count
+            guard count > 1 else { return }
+            withAnimation(.snappy(duration: 0.3)) { selected = (selected + step + count) % count }
+        })
         // A preset is a whole value in base units: split it across the parts
         // here (the inner pad would type it into the selected part).
         .environment(\.glassNumPadPresets, presets.map { outer in

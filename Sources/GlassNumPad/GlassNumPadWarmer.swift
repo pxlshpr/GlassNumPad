@@ -34,6 +34,8 @@ public struct GlassNumPadWarmer: View {
                 contents
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                    // NutriKit #4390 — never takes a hardware keyboard's presses.
+                    .environment(\.glassNumPadTakesKeyboard, false)
                     .onAppear {
                         GlassNumPadDebug.event("warmer.onAppear (will hold for \(Int(warmupDuration * 1000))ms)")
                         DispatchQueue.main.asyncAfter(deadline: .now() + warmupDuration) {

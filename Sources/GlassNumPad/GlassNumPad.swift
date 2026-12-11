@@ -37,6 +37,14 @@ public struct GlassNumPad<
     @State private var syncedFieldID: AnyHashable?
     @Environment(\.glassNumPadFieldID) private var fieldID
     @Environment(\.glassNumPadPresets) private var presets
+    /// NutriKit #4390 — a hardware keyboard types into the pad (`HardwareKeyboard.swift`).
+    @Environment(\.glassNumPadTakesKeyboard) private var takesKeyboard
+    @Environment(\.glassNumPadStepField) private var stepField
+    /// The key a keyboard press stands for, shown pressed while the key is held.
+    @State private var keyDown: PadKey?
+    @State private var keyDownAt: Date = .distantPast
+    /// Bumped to have the key catcher take first responder again.
+    @State private var keyClaim = 0
 
     /// Foreground tint — white on dark, near-black on light.
     private var fg: Color { colorScheme == .dark ? .white : Color(.label) }
@@ -123,6 +131,16 @@ public struct GlassNumPad<
                 stackedLayout
             }
         }
+        .background {
+            KeyCatcher(
+                isEnabled: takesKeyboard,
+                claim: keyClaim,
+                onDown: handleKey,
+                onUp: releaseKey
+            )
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
         .onAppear { syncedFieldID = fieldID }
         .onAppear {
             GlassNumPadDebug.event("pad.onAppear")
@@ -179,6 +197,8 @@ public struct GlassNumPad<
             withAnimation(.interactiveSpring(duration: 0.35)) {
                 mode = expanded ? .picker : .numpad
             }
+            // The picker may hold a field of its own: take the keys back as it closes.
+            if !expanded { keyClaim += 1 }
         }
         .onDisappear {
             // value isn't synced from the calculator during in-progress
@@ -435,6 +455,7 @@ public struct GlassNumPad<
                     .background(standardBg(cr))
             }
             .buttonStyle(NumPadPressStyle())
+            .keyboardPressed(keyDown == .opDelete)
             .frame(width: sz * 2 + s, height: sz)
 
             // C — smaller font (24pt)
@@ -446,6 +467,7 @@ public struct GlassNumPad<
                     .background(standardBg(cr))
             }
             .buttonStyle(NumPadPressStyle())
+            .keyboardPressed(keyDown == .opClear)
             .frame(width: sz, height: sz)
 
             // ÷ — smaller icon (22pt)
@@ -457,6 +479,7 @@ public struct GlassNumPad<
                     .background(standardBg(cr))
             }
             .buttonStyle(NumPadPressStyle())
+            .keyboardPressed(keyDown == .opDivide)
             .frame(width: sz, height: sz)
         }
         .frame(width: gridWidth)
@@ -528,6 +551,7 @@ public struct GlassNumPad<
             .background(standardBg(cr))
         }
         .buttonStyle(NumPadPressStyle())
+        .keyboardPressed(keyDown == .right(row))
         .animation(.easeInOut(duration: 0.3), value: mode)
     }
 
@@ -587,6 +611,7 @@ public struct GlassNumPad<
                         .font(.system(size: 30, weight: .medium, design: .rounded))
                         .foregroundStyle(fg)
                 }
+                .keyboardPressed(keyDown == .fraction)
                 .transition(.asymmetric(
                     insertion: .push(from: .leading),
                     removal: .push(from: .trailing)
@@ -602,11 +627,13 @@ public struct GlassNumPad<
                     .background(standardBg(cr))
             }
             .buttonStyle(NumPadPressStyle())
+            .keyboardPressed(keyDown == .digit(0))
             .frame(width: zeroWidth, height: sz)
 
             // ── Period: slides in from behind the 0 ──
             if isCalc {
                 btn(.standard, sz, action: { calcDecimal() }) { Text(".") }
+                    .keyboardPressed(keyDown == .period)
                     .transition(.asymmetric(
                         insertion: .push(from: .leading),
                         removal: .push(from: .trailing)
@@ -647,6 +674,7 @@ public struct GlassNumPad<
                         .background(standardBg(cr))
                     }
                     .buttonStyle(NumPadPressStyle())
+                    .keyboardPressed(keyDown == .sign)
                 }
             }
 
@@ -691,6 +719,7 @@ public struct GlassNumPad<
                 )
         }
         .buttonStyle(NumPadPressStyle(isAction: true))
+        .keyboardPressed(keyDown == .action)
     }
 
     // MARK: - Shared button background
@@ -734,6 +763,7 @@ public struct GlassNumPad<
 
     private func digit(_ d: Int, _ size: CGFloat) -> some View {
         btn(.standard, size, action: { handleDigit(d) }) { Text("\(d)") }
+            .keyboardPressed(keyDown == .digit(d))
     }
 
     private func handleDigit(_ d: Int) {
@@ -812,6 +842,84 @@ public struct GlassNumPad<
         let numerator = Double(parts[0]) ?? 0
         guard let denominator = Double(parts[1]), denominator != 0 else { return numerator }
         return numerator / denominator
+    }
+
+    // MARK: - Hardware keyboard (NutriKit #4390)
+
+    /// The fraction key stands on the numpad (`bottomRow`'s rule).
+    private var fractionKeyStands: Bool {
+        let hasAux = !(AuxiliaryContent.self == EmptyView.self) && configuration.showsAuxiliaryButton
+        return configuration.showsFractionKey && !(configuration.showsCalculator && hasAux)
+    }
+
+    /// A key went down on a hardware keyboard: does what the pad's own key for it does, and shows
+    /// that key pressed. False passes the press on (a key the pad has no key for in this mode).
+    private func handleKey(_ input: PadKeyInput) -> Bool {
+        if case .tab(let backward) = input {
+            guard let stepField else { return false }
+            stepField(backward ? -1 : 1)
+            return true
+        }
+        if mode == .picker {
+            // The unit picker: Return or Escape closes it, back to the keys.
+            guard input == .enter || input == .clear else { return false }
+            withAnimation(.interactiveSpring(duration: 0.35)) { isCapsuleExpanded = false }
+            return true
+        }
+        let hasAction = !(ActionContent.self == EmptyView.self)
+        if isCalc {
+            switch input {
+            case .digit(let d): return press(.digit(d)) { calculator.inputDigit(d) }
+            case .decimal: return press(.period) { calcDecimal() }
+            case .slash: return press(.opDivide) { calcOp(.divide) }
+            case .plus: return press(.right(2)) { calcOp(.add) }
+            case .minus: return press(.right(1)) { calcOp(.subtract) }
+            case .times: return press(.right(0)) { calcOp(.multiply) }
+            case .equals: return press(.sign) { exitCalculatorMode() }
+            case .backspace: return press(.opDelete) { calcDelete() }
+            case .clear: return press(.opClear) { calcClear() }
+            case .enter:
+                guard hasAction else { return press(.sign) { exitCalculatorMode() } }
+                return press(.action) { exitCalculatorMode(); onAction() }
+            case .tab: return false
+            }
+        }
+        switch input {
+        case .digit(let d): return press(.digit(d)) { digitInput(d) }
+        case .decimal: return press(.right(2)) { decimalAction() }
+        case .slash:
+            guard fractionKeyStands else { return false }
+            return press(.fraction) { fractionAction() }
+        case .plus, .minus, .times:
+            // The ⁺∕₋ key opens the calculator; the operator typed goes straight in after the
+            // number standing, so "100+50⏎" reads as it is typed.
+            guard configuration.showsCalculator else { return false }
+            let op: CalculatorEngine.Operator = input == .plus ? .add : (input == .minus ? .subtract : .multiply)
+            return press(.sign) { enterCalculatorMode(); calcOp(op) }
+        case .equals: return false
+        case .backspace: return press(.right(0)) { deleteAction() }
+        case .clear: return press(.right(1)) { clearAction() }
+        case .enter:
+            guard hasAction else { return false }
+            return press(.action) { onAction() }
+        case .tab: return false
+        }
+    }
+
+    private func press(_ key: PadKey, _ perform: () -> Void) -> Bool {
+        keyDown = key
+        keyDownAt = Date()
+        perform()
+        return true
+    }
+
+    /// The key comes up, held long enough to be seen (a typed key is down for a few frames).
+    private func releaseKey() {
+        let held = keyDown
+        let wait = max(0, 0.1 - Date().timeIntervalSince(keyDownAt))
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            if keyDown == held { keyDown = nil }
+        }
     }
 
     // MARK: - Calculator actions
