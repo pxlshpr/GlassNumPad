@@ -110,15 +110,50 @@ struct CalculatorEngine {
         isTyping = false
     }
 
+    /// ⌫: removes the last character of the expression as it reads, through an operator and
+    /// back into the number before it ("100+100" → "100+10" → … → "100+" → "100" → "10" → "1"
+    /// → "0"). NutriKit #4390: it used to trim only the number being typed and stop at "0", so
+    /// "100+100" stuck at "100+0", on the on-screen ⌫ and the keyboard's Backspace alike.
     mutating func delete() {
-        // First backspace on the seeded value transitions us into typing
-        // mode so subsequent edits replace the original term rather than
-        // appending to it; previously the guard short-circuited entirely.
-        isTyping = true
-        if display.count > 1 {
-            display.removeLast()
-        } else {
+        if !isTyping {
+            if !ops.isEmpty, ops.count == terms.count {
+                // A trailing operator ("100+"): take it off and go back to editing the term
+                // before it, as if it were being typed.
+                ops.removeLast()
+                display = Self.format(terms[terms.count - 1])
+                isTyping = true
+                rebuildExpression()
+                return
+            }
+            // The seeded value, or a result: edit it as if typed (the first ⌫ then trims it).
+            display = Self.format(terms.last ?? 0)
+            isTyping = true
+        }
+
+        var trimmed = display
+        if trimmed.count > 1 { trimmed.removeLast() } else { trimmed = "" }
+        if trimmed == "-" { trimmed = "" }
+        if !trimmed.isEmpty {
+            display = trimmed
+            rebuildExpression()
+            return
+        }
+
+        // The number being edited is gone.
+        if ops.count >= terms.count {
+            // It was the term after an operator: back to "100+".
             display = "0"
+            isTyping = false
+        } else if terms.count > 1 {
+            // It was a committed term after an operator (reached by deleting the operator
+            // after it): drop it, back to "100+".
+            terms.removeLast()
+            display = "0"
+            isTyping = false
+        } else {
+            // The first number: it reads 0, as the numpad's ⌫ leaves it.
+            display = "0"
+            isTyping = true
         }
         rebuildExpression()
     }
